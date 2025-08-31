@@ -6,7 +6,7 @@
   <title>PentominoX — PezzaliAPP</title>
   <style>
     :root{
-      --cell: 36px;               /* dimensione base cella, verrà aggiornata via JS */
+      --cell: 36px;               /* dimensione base cella, aggiornata via JS */
       --gap: 2px;
       --bg:#0f172a;               /* sfondo scuro elegante */
       --ink:#e5e7eb;              /* testo */
@@ -14,6 +14,7 @@
       --card:#111827;             /* pannelli */
       --accent:#22c55e;           /* evidenziazioni */
       --line:#1f2937;             /* linee griglia */
+      --trayScale:.85;            /* scala pezzi in palette, regolabile */
     }
     *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
     html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:14px/1.35 system-ui, -apple-system, Segoe UI, Roboto, Arial}
@@ -34,16 +35,17 @@
            border:2px solid #1f2937;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.25) inset;touch-action:none}
     #board::after{content:"10×6";position:absolute;right:.4rem;bottom:.25rem;color:var(--muted);font-size:.75rem}
 
-    /* La tray dei pezzi scorre in orizzontale su mobile */
-    #tray{background:var(--card);border:1px solid #1f2937;border-radius:12px;padding:.4rem;display:flex;gap:.4rem;overflow:auto;flex:1;min-height:calc(var(--cell)*2.8);align-items:center}
+    /* Palette migliorata: griglia avvolgente multi-riga, scala variabile */
+    #tray{background:var(--card);border:1px solid #1f2937;border-radius:12px;padding:.5rem;display:flex;flex-wrap:wrap;align-content:flex-start;gap:.5rem;overflow:auto;flex:1;min-height:calc(var(--cell)*3.6);max-height:calc(var(--cell)*7.2)}
 
-    .piece{position:absolute;/* quando nella board */
+    .piece{position:absolute;/* quando sulla board */
            user-select:none;touch-action:none;
-           transition:box-shadow .15s ease;
+           transition:box-shadow .15s ease, transform .15s ease;
            filter:drop-shadow(0 3px 5px rgba(0,0,0,.25))}
-    .piece.in-tray{position:relative}
+    .piece.in-tray{position:relative;transform:scale(var(--trayScale));transform-origin:top left}
     .piece.selected{box-shadow:0 0 0 2px var(--accent)}
     .piece .sq{position:absolute;width:var(--cell);height:var(--cell);border-radius:6px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.35)}
+    .piece .tag{position:absolute;right:4px;bottom:4px;font-weight:700;font-size:.75rem;color:#0b1224;background:#e5e7eb;border-radius:6px;padding:1px 6px;opacity:.9;border:1px solid rgba(0,0,0,.2)}
 
     .hud{position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);display:flex;gap:.5rem;z-index:20}
     .hud .btn{backdrop-filter:blur(6px);background:rgba(17,24,39,.7)}
@@ -70,8 +72,12 @@
   <main>
     <div class="board-wrap">
       <div id="board" aria-label="Tavola 10×6"></div>
-      <div style="flex:1;min-width:240px">
-        <div class="muted" style="padding:.25rem .25rem .4rem .25rem">Pezzi (trascina sulla tavola · seleziona un pezzo → Ruota/Specchia)</div>
+      <div style="flex:1;min-width:260px">
+        <div style="display:flex;align-items:center;gap:.4rem;padding:.25rem .25rem .4rem .25rem">
+          <span class="muted" style="flex:1">Pezzi (tocca/trascina · seleziona → Ruota/Specchia)</span>
+          <button class="btn" id="btnCompact" title="Compatta/Allarga la palette">↔︎ Compatta</button>
+          <button class="btn" id="btnSort" title="Ordina per forma">⇅ Ordina</button>
+        </div>
         <div id="tray"></div>
       </div>
     </div>
@@ -101,16 +107,15 @@
   const btnCheck  = document.getElementById('btnCheck');
   const btnReset  = document.getElementById('btnReset');
   const btnHelp   = document.getElementById('btnHelp');
+  const btnCompact= document.getElementById('btnCompact');
+  const btnSort   = document.getElementById('btnSort');
 
-  // Colori distinti per i 12 pentomini
   const COLORS = {
     F:'#ef4444', I:'#3b82f6', L:'#f59e0b', P:'#10b981', N:'#a855f7', T:'#e11d48',
     U:'#22c55e', V:'#84cc16', W:'#06b6d4', X:'#f97316', Y:'#14b8a6', Z:'#eab308'
   };
 
-  // Definizioni forma: array di [x,y]
   const SHAPES = {
-    // Le forme sono una delle rappresentazioni canoniche dei pentomini
     F: [[0,1],[1,0],[1,1],[1,2],[2,2]],
     I: [[0,0],[0,1],[0,2],[0,3],[0,4]],
     L: [[0,0],[0,1],[0,2],[0,3],[1,3]],
@@ -125,13 +130,11 @@
     Z: [[0,0],[1,0],[1,1],[1,2],[2,2]]
   };
 
-  // Stato
   const pieceState = new WeakMap(); // el -> {id, rot, mir, placed, col,row, shape}
   const occupancy = Array.from({length:ROWS},()=>Array(COLS).fill(null));
   let CELL = 36; // aggiornato da resize
   let selected = null; // elemento pezzo selezionato
 
-  // Utilities
   const showToast = (msg, ms=1200)=>{ toastEl.textContent=msg; toastEl.classList.add('show'); setTimeout(()=>toastEl.classList.remove('show'), ms)};
 
   function normalize(coords){
@@ -160,7 +163,6 @@
     const {w,h} = bb(cells);
     el.style.width  = `${w*CELL}px`;
     el.style.height = `${h*CELL}px`;
-    // Render squares
     el.innerHTML = '';
     for(const [x,y] of cells){
       const d = document.createElement('div');
@@ -170,6 +172,10 @@
       d.style.background = COLORS[st.id] || '#aaa';
       el.appendChild(d);
     }
+    const tag = document.createElement('div');
+    tag.className='tag';
+    tag.textContent = st.id;
+    el.appendChild(tag);
     st.shape = cells; // cache
   }
 
@@ -179,7 +185,6 @@
     el.dataset.id = id;
     pieceState.set(el, {id, rot:0, mir:false, placed:false, col:null,row:null, shape:SHAPES[id]});
     setPieceSize(el);
-    // label invisibile per screen reader
     el.setAttribute('aria-label', `Pezzo ${id}`);
     attachDrag(el);
     return el;
@@ -194,52 +199,44 @@
       el.style.left = el.style.top = '';
       trayEl.appendChild(el);
     });
+    autoPackTray();
   }
 
   function resize(){
-    // Calcola cella in modo responsive: riempi la larghezza disponibile fino a max 96vw, rispettando GRIGLIA
     const maxBoardWidth = Math.min(document.body.clientWidth - 24, 720);
-    const maxBoardHeight = Math.min(window.innerHeight - 200, 520);
+    const maxBoardHeight = Math.min(window.innerHeight - 220, 540);
     const cellW = Math.floor(maxBoardWidth / COLS);
     const cellH = Math.floor(maxBoardHeight / ROWS);
     CELL = Math.max(22, Math.min(cellW, cellH));
     document.documentElement.style.setProperty('--cell', CELL + 'px');
     boardEl.style.width  = (COLS*CELL) + 'px';
     boardEl.style.height = (ROWS*CELL) + 'px';
-    // Ridisegna pezzi per la nuova cella
     document.querySelectorAll('.piece').forEach(setPieceSize);
-    // Riposiziona pezzi già piazzati
     document.querySelectorAll('.piece').forEach(el=>{
       const st = pieceState.get(el);
       if(st.placed){
         el.style.left = (st.col*CELL) + 'px';
         el.style.top  = (st.row*CELL) + 'px';
       }
-    })
+    });
+    const small = window.innerWidth < 640;
+    document.documentElement.style.setProperty('--trayScale', small ? .78 : .9);
+    autoPackTray();
   }
 
-  // Drag & drop con Pointer Events (funziona bene su iPhone/Android e desktop)
   function attachDrag(el){
-    let start = null; // {x,y}, offset nel pezzo
-    let dragging = false;
-
+    let start = null; let dragging = false;
     const onDown = (ev)=>{
       ev.preventDefault();
-      el.setPointerCapture(ev.pointerId);
+      el.setPointerCapture?.(ev.pointerId);
       const st = pieceState.get(el);
       selected = el; document.querySelectorAll('.piece').forEach(p=>p.classList.remove('selected')); el.classList.add('selected');
-      // se era sulla board, liberiamo l'occupazione per poterlo muovere
-      if(st.placed){
-        for(const [x,y] of st.shape){ occupancy[st.row+y][st.col+x] = null; }
-        st.placed=false; st.col=st.row=null;
-      }
-      // mettiamo sopra a tutto
+      if(st.placed){ for(const [x,y] of st.shape){ occupancy[st.row+y][st.col+x] = null; } st.placed=false; st.col=st.row=null; }
       (el.parentElement!==boardEl) && boardEl.appendChild(el);
       const rect = el.getBoundingClientRect();
       start = { x:ev.clientX - rect.left, y:ev.clientY - rect.top };
       dragging = true;
     };
-
     const onMove = (ev)=>{
       if(!dragging) return;
       const x = ev.clientX - boardEl.getBoundingClientRect().left - start.x;
@@ -247,32 +244,21 @@
       el.style.left = x + 'px';
       el.style.top  = y + 'px';
     };
-
     const onUp = (ev)=>{
-      if(!dragging) return;
-      dragging = false;
-      el.releasePointerCapture(ev.pointerId);
-      // tenta di agganciare alla griglia
+      if(!dragging) return; dragging = false;
+      try{ el.releasePointerCapture?.(ev.pointerId); }catch{}
       const rectB = boardEl.getBoundingClientRect();
       const rectP = el.getBoundingClientRect();
-      const left = rectP.left - rectB.left;
-      const top  = rectP.top  - rectB.top;
-      const col = Math.round(left / CELL);
-      const row = Math.round(top  / CELL);
-      if(tryPlace(el, col, row)){
-        // ok
-      }else{
-        // torna nella tray
-        el.classList.add('in-tray');
-        trayEl.appendChild(el);
-        el.style.left = el.style.top = '';
-        showToast('Posizionamento non valido');
+      const left = rectP.left - rectB.left; const top = rectP.top - rectB.top;
+      const col = Math.round(left / CELL); const row = Math.round(top / CELL);
+      if(tryPlace(el, col, row)){} else {
+        el.classList.add('in-tray'); trayEl.appendChild(el); el.style.left = el.style.top = '';
+        autoPackTray(); showToast('Posizionamento non valido');
       }
     };
-
-    el.addEventListener('pointerdown', onDown);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    el.addEventListener('pointerdown', onDown, {passive:false});
+    window.addEventListener('pointermove', onMove, {passive:false});
+    window.addEventListener('pointerup', onUp, {passive:false});
   }
 
   function inBounds(col,row){ return col>=0 && row>=0 && col<COLS && row<ROWS; }
@@ -301,7 +287,6 @@
   function mirrorSelected(){ if(!selected) return; const st=pieceState.get(selected); st.mir=!st.mir; setPieceSize(selected); showToast('Specchia ⇋'); }
 
   function check(){
-    // vittoria se ogni cella è occupata (60 celle)
     let filled=0; for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) if(occupancy[r][c]) filled++;
     showToast(filled===COLS*ROWS ? '✅ Completo! Ottimo.' : `Parziale: ${filled}/${COLS*ROWS}` , 1400);
   }
@@ -309,18 +294,30 @@
     let filled=0; for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) if(occupancy[r][c]) filled++;
     if(filled===COLS*ROWS) showToast('🎉 Tavola completata!');
   }
-
   function help(){
-    alert(`PENTOMINOX\n\nTrascina i 12 pentomini sulla tavola 10×6 per riempirla senza sovrapporre i pezzi.\n\nComandi:\n• Seleziona un pezzo → usa i bottoni ↻ Ruota e ⇋ Specchia\n• Reset svuota la tavola\n• ✓ Controlla mostra quante celle sono riempite\n\nSuggerimenti:\n• Su mobile puoi scorrere la barra dei pezzi.\n• I pezzi si agganciano alla griglia quando rilasci.\n`);
+    alert(`PENTOMINOX\n\nTrascina i 12 pentomini sulla tavola 10×6 per riempirla senza sovrapporre i pezzi.\n\nComandi:\n• Seleziona un pezzo → usa i bottoni ↻ Ruota e ⇋ Specchia\n• Reset svuota la tavola\n• ✓ Controlla mostra quante celle sono riempite\n• ↔︎ Compatta riduce/ingrandisce la palette pezzi\n• ⇅ Ordina raggruppa i pezzi per dimensione\n\nSuggerimenti:\n• Su mobile puoi scorrere la palette, i pezzi sono più piccoli per facilitarne la scelta.\n`);
+  }
+
+  // Palette helpers
+  function autoPackTray(){
+    trayEl.style.gap = '.51rem';
+    requestAnimationFrame(()=> trayEl.style.gap = '.5rem');
+  }
+  function sortTray(){
+    const pieces = Array.from(trayEl.querySelectorAll('.piece.in-tray'));
+    pieces.sort((a,b)=>{
+      const sa = pieceState.get(a), sb = pieceState.get(b);
+      const ab = bb(transform(SHAPES[sa.id], sa.rot, sa.mir));
+      const bbx= bb(transform(SHAPES[sb.id], sb.rot, sb.mir));
+      const areaA = ab.w*ab.h, areaB = bbx.w*bbx.h;
+      return areaA===areaB ? (sa.id>sb.id?1:-1) : areaA-areaB;
+    });
+    pieces.forEach(p=> trayEl.appendChild(p));
   }
 
   // Inizializza
   (function init(){
-    // Crea pezzi nella tray
-    Object.keys(SHAPES).forEach(id=>{
-      const el = createPiece(id);
-      trayEl.appendChild(el);
-    });
+    Object.keys(SHAPES).forEach(id=> trayEl.appendChild(createPiece(id)) );
     resize();
     window.addEventListener('resize', resize);
 
@@ -330,7 +327,14 @@
     btnReset.addEventListener('click', ()=>{ clearBoard(); showToast('Tavola resettata'); });
     btnHelp.addEventListener('click', help);
 
-    // Scorciatoie
+    btnCompact.addEventListener('click', ()=>{
+      const cur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--trayScale')) || .85;
+      const next = cur < .86 ? 1 : .78; // alterna
+      document.documentElement.style.setProperty('--trayScale', next);
+      autoPackTray();
+    });
+    btnSort.addEventListener('click', ()=>{ sortTray(); autoPackTray(); });
+
     window.addEventListener('keydown', (e)=>{
       if(e.key==='r' || e.key==='R') rotateSelected();
       if(e.key==='m' || e.key==='M') mirrorSelected();
