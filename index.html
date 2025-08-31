@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>PentominoX — PezzaliAPP</title>
+  <style>
+    :root{
+      --cell: 36px;               /* dimensione base cella, verrà aggiornata via JS */
+      --gap: 2px;
+      --bg:#0f172a;               /* sfondo scuro elegante */
+      --ink:#e5e7eb;              /* testo */
+      --muted:#9ca3af;
+      --card:#111827;             /* pannelli */
+      --accent:#22c55e;           /* evidenziazioni */
+      --line:#1f2937;             /* linee griglia */
+    }
+    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+    html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:14px/1.35 system-ui, -apple-system, Segoe UI, Roboto, Arial}
+    body{display:flex;flex-direction:column;touch-action:none}
+
+    header{display:flex;align-items:center;gap:.75rem;padding:.75rem 1rem;background:linear-gradient(180deg,#0b1224,#0f172a);position:sticky;top:0;z-index:10;border-bottom:1px solid #0b1224}
+    header h1{font-size:1.05rem;margin:0;font-weight:700;letter-spacing:.2px}
+    header .spacer{flex:1}
+    .btn{appearance:none;border:1px solid #1f2937;background:#0f172a;color:var(--ink);padding:.45rem .7rem;border-radius:.6rem;cursor:pointer}
+    .btn:hover{border-color:#263145}
+    .btn:active{transform:translateY(1px)}
+
+    main{display:flex;flex-direction:column;gap:.6rem;padding:.6rem;max-width:1100px;margin:0 auto;width:100%}
+
+    .board-wrap{display:flex;gap:.6rem;flex-wrap:wrap;align-items:flex-start}
+    #board{position:relative;background:repeating-linear-gradient(0deg,var(--line),var(--line) calc(var(--cell) - var(--gap)),transparent calc(var(--cell) - var(--gap)),transparent var(--cell)),
+                          repeating-linear-gradient(90deg,var(--line),var(--line) calc(var(--cell) - var(--gap)),transparent calc(var(--cell) - var(--gap)),transparent var(--cell));
+           border:2px solid #1f2937;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.25) inset;touch-action:none}
+    #board::after{content:"10×6";position:absolute;right:.4rem;bottom:.25rem;color:var(--muted);font-size:.75rem}
+
+    /* La tray dei pezzi scorre in orizzontale su mobile */
+    #tray{background:var(--card);border:1px solid #1f2937;border-radius:12px;padding:.4rem;display:flex;gap:.4rem;overflow:auto;flex:1;min-height:calc(var(--cell)*2.8);align-items:center}
+
+    .piece{position:absolute;/* quando nella board */
+           user-select:none;touch-action:none;
+           transition:box-shadow .15s ease;
+           filter:drop-shadow(0 3px 5px rgba(0,0,0,.25))}
+    .piece.in-tray{position:relative}
+    .piece.selected{box-shadow:0 0 0 2px var(--accent)}
+    .piece .sq{position:absolute;width:var(--cell);height:var(--cell);border-radius:6px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.35)}
+
+    .hud{position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);display:flex;gap:.5rem;z-index:20}
+    .hud .btn{backdrop-filter:blur(6px);background:rgba(17,24,39,.7)}
+
+    .toast{position:fixed;left:50%;top:64px;transform:translateX(-50%);background:#172036;border:1px solid #22304e;padding:.5rem .8rem;border-radius:9px;color:#d1d5db;opacity:0;pointer-events:none;transition:opacity .2s}
+    .toast.show{opacity:1}
+
+    .muted{color:var(--muted)}
+    footer{padding:.75rem 1rem;color:var(--muted);text-align:center}
+
+    @media (max-width: 740px){
+      header h1{font-size:.95rem}
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🧩 PentominoX — semplice e touch‑friendly</h1>
+    <div class="spacer"></div>
+    <button class="btn" id="btnReset" title="Svuota tavola">Reset</button>
+    <button class="btn" id="btnHelp" title="Istruzioni">?</button>
+  </header>
+
+  <main>
+    <div class="board-wrap">
+      <div id="board" aria-label="Tavola 10×6"></div>
+      <div style="flex:1;min-width:240px">
+        <div class="muted" style="padding:.25rem .25rem .4rem .25rem">Pezzi (trascina sulla tavola · seleziona un pezzo → Ruota/Specchia)</div>
+        <div id="tray"></div>
+      </div>
+    </div>
+    <div class="muted" style="padding:.25rem .25rem 0 .25rem">Obiettivo: riempire completamente una tavola 10×6 con i 12 pentomini senza sovrapposizioni.</div>
+  </main>
+
+  <div class="hud" aria-hidden="false">
+    <button class="btn" id="btnRotate" title="Ruota (R)">↻ Ruota</button>
+    <button class="btn" id="btnMirror" title="Specchia (M)">⇋ Specchia</button>
+    <button class="btn" id="btnCheck" title="Controlla soluzione">✓ Controlla</button>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <footer>
+    PezzaliAPP · open source · nessun account, nessun cloud · funziona offline nel browser
+  </footer>
+
+<script>
+(function(){
+  const COLS = 10, ROWS = 6;
+  const boardEl = document.getElementById('board');
+  const trayEl  = document.getElementById('tray');
+  const toastEl = document.getElementById('toast');
+  const btnRotate = document.getElementById('btnRotate');
+  const btnMirror = document.getElementById('btnMirror');
+  const btnCheck  = document.getElementById('btnCheck');
+  const btnReset  = document.getElementById('btnReset');
+  const btnHelp   = document.getElementById('btnHelp');
+
+  // Colori distinti per i 12 pentomini
+  const COLORS = {
+    F:'#ef4444', I:'#3b82f6', L:'#f59e0b', P:'#10b981', N:'#a855f7', T:'#e11d48',
+    U:'#22c55e', V:'#84cc16', W:'#06b6d4', X:'#f97316', Y:'#14b8a6', Z:'#eab308'
+  };
+
+  // Definizioni forma: array di [x,y]
+  const SHAPES = {
+    // Le forme sono una delle rappresentazioni canoniche dei pentomini
+    F: [[0,1],[1,0],[1,1],[1,2],[2,2]],
+    I: [[0,0],[0,1],[0,2],[0,3],[0,4]],
+    L: [[0,0],[0,1],[0,2],[0,3],[1,3]],
+    P: [[0,0],[0,1],[0,2],[1,0],[1,1]],
+    N: [[0,0],[0,1],[0,2],[1,2],[1,3]],
+    T: [[0,0],[1,0],[2,0],[1,1],[1,2]],
+    U: [[0,0],[0,1],[1,1],[2,0],[2,1]],
+    V: [[0,0],[0,1],[0,2],[1,2],[2,2]],
+    W: [[0,0],[1,0],[1,1],[2,1],[2,2]],
+    X: [[1,0],[0,1],[1,1],[2,1],[1,2]],
+    Y: [[0,0],[0,1],[0,2],[0,3],[1,2]],
+    Z: [[0,0],[1,0],[1,1],[1,2],[2,2]]
+  };
+
+  // Stato
+  const pieceState = new WeakMap(); // el -> {id, rot, mir, placed, col,row, shape}
+  const occupancy = Array.from({length:ROWS},()=>Array(COLS).fill(null));
+  let CELL = 36; // aggiornato da resize
+  let selected = null; // elemento pezzo selezionato
+
+  // Utilities
+  const showToast = (msg, ms=1200)=>{ toastEl.textContent=msg; toastEl.classList.add('show'); setTimeout(()=>toastEl.classList.remove('show'), ms)};
+
+  function normalize(coords){
+    let minx = Math.min(...coords.map(c=>c[0]));
+    let miny = Math.min(...coords.map(c=>c[1]));
+    const norm = coords.map(([x,y])=>[x-minx,y-miny]);
+    const maxx = Math.max(...norm.map(c=>c[0]));
+    const maxy = Math.max(...norm.map(c=>c[1]));
+    return {cells:norm, w:maxx+1, h:maxy+1};
+  }
+  function transform(base, rot=0, mir=false){
+    let pts = base.map(([x,y])=>[x,y]);
+    if(mir){ pts = pts.map(([x,y])=>[-x,y]); }
+    rot = ((rot%4)+4)%4;
+    for(let i=0;i<rot;i++){ pts = pts.map(([x,y])=>[y,-x]); }
+    return normalize(pts).cells;
+  }
+  function bb(coords){
+    const maxx = Math.max(...coords.map(c=>c[0]));
+    const maxy = Math.max(...coords.map(c=>c[1]));
+    return {w:maxx+1,h:maxy+1};
+  }
+  function setPieceSize(el){
+    const st = pieceState.get(el);
+    const cells = transform(SHAPES[st.id], st.rot, st.mir);
+    const {w,h} = bb(cells);
+    el.style.width  = `${w*CELL}px`;
+    el.style.height = `${h*CELL}px`;
+    // Render squares
+    el.innerHTML = '';
+    for(const [x,y] of cells){
+      const d = document.createElement('div');
+      d.className = 'sq';
+      d.style.left = `${x*CELL}px`;
+      d.style.top  = `${y*CELL}px`;
+      d.style.background = COLORS[st.id] || '#aaa';
+      el.appendChild(d);
+    }
+    st.shape = cells; // cache
+  }
+
+  function createPiece(id){
+    const el = document.createElement('div');
+    el.className = 'piece in-tray';
+    el.dataset.id = id;
+    pieceState.set(el, {id, rot:0, mir:false, placed:false, col:null,row:null, shape:SHAPES[id]});
+    setPieceSize(el);
+    // label invisibile per screen reader
+    el.setAttribute('aria-label', `Pezzo ${id}`);
+    attachDrag(el);
+    return el;
+  }
+
+  function clearBoard(){
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) occupancy[r][c] = null;
+    document.querySelectorAll('.piece').forEach(el=>{
+      const st = pieceState.get(el);
+      st.placed=false; st.col=st.row=null;
+      el.classList.add('in-tray');
+      el.style.left = el.style.top = '';
+      trayEl.appendChild(el);
+    });
+  }
+
+  function resize(){
+    // Calcola cella in modo responsive: riempi la larghezza disponibile fino a max 96vw, rispettando GRIGLIA
+    const maxBoardWidth = Math.min(document.body.clientWidth - 24, 720);
+    const maxBoardHeight = Math.min(window.innerHeight - 200, 520);
+    const cellW = Math.floor(maxBoardWidth / COLS);
+    const cellH = Math.floor(maxBoardHeight / ROWS);
+    CELL = Math.max(22, Math.min(cellW, cellH));
+    document.documentElement.style.setProperty('--cell', CELL + 'px');
+    boardEl.style.width  = (COLS*CELL) + 'px';
+    boardEl.style.height = (ROWS*CELL) + 'px';
+    // Ridisegna pezzi per la nuova cella
+    document.querySelectorAll('.piece').forEach(setPieceSize);
+    // Riposiziona pezzi già piazzati
+    document.querySelectorAll('.piece').forEach(el=>{
+      const st = pieceState.get(el);
+      if(st.placed){
+        el.style.left = (st.col*CELL) + 'px';
+        el.style.top  = (st.row*CELL) + 'px';
+      }
+    })
+  }
+
+  // Drag & drop con Pointer Events (funziona bene su iPhone/Android e desktop)
+  function attachDrag(el){
+    let start = null; // {x,y}, offset nel pezzo
+    let dragging = false;
+
+    const onDown = (ev)=>{
+      ev.preventDefault();
+      el.setPointerCapture(ev.pointerId);
+      const st = pieceState.get(el);
+      selected = el; document.querySelectorAll('.piece').forEach(p=>p.classList.remove('selected')); el.classList.add('selected');
+      // se era sulla board, liberiamo l'occupazione per poterlo muovere
+      if(st.placed){
+        for(const [x,y] of st.shape){ occupancy[st.row+y][st.col+x] = null; }
+        st.placed=false; st.col=st.row=null;
+      }
+      // mettiamo sopra a tutto
+      (el.parentElement!==boardEl) && boardEl.appendChild(el);
+      const rect = el.getBoundingClientRect();
+      start = { x:ev.clientX - rect.left, y:ev.clientY - rect.top };
+      dragging = true;
+    };
+
+    const onMove = (ev)=>{
+      if(!dragging) return;
+      const x = ev.clientX - boardEl.getBoundingClientRect().left - start.x;
+      const y = ev.clientY - boardEl.getBoundingClientRect().top  - start.y;
+      el.style.left = x + 'px';
+      el.style.top  = y + 'px';
+    };
+
+    const onUp = (ev)=>{
+      if(!dragging) return;
+      dragging = false;
+      el.releasePointerCapture(ev.pointerId);
+      // tenta di agganciare alla griglia
+      const rectB = boardEl.getBoundingClientRect();
+      const rectP = el.getBoundingClientRect();
+      const left = rectP.left - rectB.left;
+      const top  = rectP.top  - rectB.top;
+      const col = Math.round(left / CELL);
+      const row = Math.round(top  / CELL);
+      if(tryPlace(el, col, row)){
+        // ok
+      }else{
+        // torna nella tray
+        el.classList.add('in-tray');
+        trayEl.appendChild(el);
+        el.style.left = el.style.top = '';
+        showToast('Posizionamento non valido');
+      }
+    };
+
+    el.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  function inBounds(col,row){ return col>=0 && row>=0 && col<COLS && row<ROWS; }
+  function canPlace(el,col,row){
+    const st = pieceState.get(el);
+    for(const [x,y] of st.shape){
+      const c = col + x, r = row + y;
+      if(!inBounds(c,r)) return false;
+      if(occupancy[r][c]) return false;
+    }
+    return true;
+  }
+  function tryPlace(el,col,row){
+    const st = pieceState.get(el);
+    if(!canPlace(el,col,row)) return false;
+    for(const [x,y] of st.shape){ occupancy[row+y][col+x] = el; }
+    st.placed=true; st.col=col; st.row=row;
+    el.classList.remove('in-tray');
+    el.style.left = (col*CELL) + 'px';
+    el.style.top  = (row*CELL) + 'px';
+    maybeWin();
+    return true;
+  }
+
+  function rotateSelected(){ if(!selected) return; const st=pieceState.get(selected); st.rot=(st.rot+1)%4; setPieceSize(selected); showToast('Ruota ↻'); }
+  function mirrorSelected(){ if(!selected) return; const st=pieceState.get(selected); st.mir=!st.mir; setPieceSize(selected); showToast('Specchia ⇋'); }
+
+  function check(){
+    // vittoria se ogni cella è occupata (60 celle)
+    let filled=0; for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) if(occupancy[r][c]) filled++;
+    showToast(filled===COLS*ROWS ? '✅ Completo! Ottimo.' : `Parziale: ${filled}/${COLS*ROWS}` , 1400);
+  }
+  function maybeWin(){
+    let filled=0; for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) if(occupancy[r][c]) filled++;
+    if(filled===COLS*ROWS) showToast('🎉 Tavola completata!');
+  }
+
+  function help(){
+    alert(`PENTOMINOX\n\nTrascina i 12 pentomini sulla tavola 10×6 per riempirla senza sovrapporre i pezzi.\n\nComandi:\n• Seleziona un pezzo → usa i bottoni ↻ Ruota e ⇋ Specchia\n• Reset svuota la tavola\n• ✓ Controlla mostra quante celle sono riempite\n\nSuggerimenti:\n• Su mobile puoi scorrere la barra dei pezzi.\n• I pezzi si agganciano alla griglia quando rilasci.\n`);
+  }
+
+  // Inizializza
+  (function init(){
+    // Crea pezzi nella tray
+    Object.keys(SHAPES).forEach(id=>{
+      const el = createPiece(id);
+      trayEl.appendChild(el);
+    });
+    resize();
+    window.addEventListener('resize', resize);
+
+    btnRotate.addEventListener('click', rotateSelected);
+    btnMirror.addEventListener('click', mirrorSelected);
+    btnCheck.addEventListener('click', check);
+    btnReset.addEventListener('click', ()=>{ clearBoard(); showToast('Tavola resettata'); });
+    btnHelp.addEventListener('click', help);
+
+    // Scorciatoie
+    window.addEventListener('keydown', (e)=>{
+      if(e.key==='r' || e.key==='R') rotateSelected();
+      if(e.key==='m' || e.key==='M') mirrorSelected();
+      if(e.key==='Escape'){ selected=null; document.querySelectorAll('.piece').forEach(p=>p.classList.remove('selected')); }
+    });
+  })();
+})();
+</script>
+</body>
+</html>
